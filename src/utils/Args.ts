@@ -71,4 +71,11 @@ export function toObject(args: string[]): object {
   return result;
 }
 
+// Converts a camelCase variable name into a command line option name:
+// "defaultLibrary" -> "default-library", "withSysroot" -> "with-sysroot".
+// Names that are already hyphenated ("with-sysroot") are left unchanged.
+export function toOptionName(key: string): string {
+  return key.replace(/(?<=.)[A-Z]/g, (ch) => `-${ch.toLowerCase()}`);
+}
+
 } // namespace Args

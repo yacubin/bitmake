@@ -21,6 +21,7 @@ export default async function(config: any, environment: Environment, settings: S
       DESTDIR: config.destDir,
     },
     generator: config.generator || DEFAULT_GENERATOR,
+    variables: config.variables || {},
     cacheVariables: config.cacheVariables || {},
     sourceDir,
     binaryDir,

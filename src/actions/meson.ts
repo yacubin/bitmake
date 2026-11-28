@@ -14,6 +14,7 @@ import { getPathString, fileExists, saveIfDifferent } from "@/utils/FileSystem";
 import { SettingsStorage } from "@/utils/SettingsStorage";
 import { Environment } from "@/utils/Environment";
 import { spawnAsync } from "@/utils/ChildProcess";
+import { Args } from "@/utils/Args";
 
 function formatValue(val: any): string {
   if (Array.isArray(val))
@@ -77,7 +78,11 @@ export default async function(config: any, environment: Environment, settings: S
   let step = await settings.get("meson") || "setup";
   if (step === "setup") {
     const params = [ "setup" ];
-    const variables = config.variables || {};
+    const variables: Record<string, any> = {};
+    for (const [name,val] of Object.entries(config.variables || {})) {
+      if (val !== undefined)
+        variables[Args.toOptionName(name)] = val;
+    }
     if (!Object.hasOwn(variables, "buildtype") && config.buildType) {
       params.push(`--buildtype=${String(config.buildType).toLowerCase()}`);
     }
@@ -90,8 +95,10 @@ export default async function(config: any, environment: Environment, settings: S
         params.push(`--${key}=${formatValue(val)}`);
     }
     if (config.options) {
-      for (const [key,val] of Object.entries(config.options))
-        params.push(`-D${key}=${formatValue(val)}`);
+      for (const [key,val] of Object.entries(config.options)) {
+        if (val !== undefined)
+          params.push(`-D${key}=${formatValue(val)}`);
+      }
     }
     if (await fileExists(path.join(binaryDir, "meson-private", "coredata.dat"))) {
       params.push("--reconfigure");

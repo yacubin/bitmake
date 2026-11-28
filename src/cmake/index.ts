@@ -94,7 +94,8 @@ export class CMakeProcess {
   public async configure(args: any): Promise<void> {
     const spawnArgs = [
       "-G", args.generator,
-      ...cmakeCacheVariablesAsArgs(args.cacheVariables),
+      ...cmakeVariablesAsArgs(args.variables || {}),
+      ...cmakeCacheVariablesAsArgs(args.cacheVariables || {}),
       "-S", args.sourceDir,
       "-B", args.binaryDir,
     ];

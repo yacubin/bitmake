@@ -14,6 +14,7 @@ import { getPathString } from "@/utils/FileSystem";
 import { SettingsStorage } from "@/utils/SettingsStorage";
 import { Environment } from "@/utils/Environment";
 import { spawnAsync } from "@/utils/ChildProcess";
+import { Args } from "@/utils/Args";
 
 export default async function(config: any, environment: Environment, settings: SettingsStorage) {
   const sourceDir = getPathString(config.sourceDir);
@@ -27,12 +28,16 @@ export default async function(config: any, environment: Environment, settings: S
         params.push(iter);
     }
     else if (config.variables) {
-      for (const [key,val] of Object.entries(config.variables)) {
-        if (key === "features" && Array.isArray(val)) {
+      for (const [name,val] of Object.entries(config.variables)) {
+        if (val === undefined)
+          continue;
+        if (name === "features" && Array.isArray(val)) {
           for (const iter of val)
             params.push(`--${iter}`);
+          continue;
         }
-        else if (val === null)
+        const key = Args.toOptionName(name);
+        if (val === null)
           params.push(`--${key}`);
         else
           params.push(`--${key}=${val}`);

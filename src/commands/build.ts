@@ -429,17 +429,35 @@ class BuildContext {
     }
   }
 
+  /*
+   * The config a step of `config` runs with: the target's own fields, less
+   * its actions, plus the step's. A step is an object (with its own `action`)
+   * or a function, which becomes the step's action.
+   */
+  makeStepConfig(config: any, step: any) {
+    const newConfig: any = {};
+    assignObject(newConfig, config);
+    delete newConfig.action;
+    delete newConfig.preAction;
+    delete newConfig.postAction;
+    if (typeof step === "function")
+      newConfig.action = step;
+    else
+      assignObject(newConfig, step);
+    return newConfig;
+  }
+
+  async doTargetStep(gconfig: IGeneralConfig, environment: any, config: any, step: any, settings: SettingsStorage) {
+    const newConfig = this.makeStepConfig(config, step);
+    const stepEnvironment = typeof step === "function" ? undefined : step.environment;
+    const newEnvironment = mergeEnvironment(await resolveEnvironment(stepEnvironment), environment);
+    await this.doTargetBuild(gconfig, newEnvironment, newConfig, settings);
+  }
+
   async doTargetBuild(gconfig: IGeneralConfig, environment: any, config: any, settings: SettingsStorage) {
     if (config.preAction) {
       await settings.push("preAction");
-      const newConfig: any = {};
-      assignObject(newConfig, config);
-      delete newConfig.action;
-      delete newConfig.preAction;
-      delete newConfig.postAction;
-      assignObject(newConfig, config.preAction);
-      const newEnvironment = mergeEnvironment(await resolveEnvironment(config.preAction.environment), environment);
-      await this.doTargetBuild(gconfig, newEnvironment, newConfig, settings);
+      await this.doTargetStep(gconfig, environment, config, config.preAction, settings);
       await settings.pop();
     }
 
@@ -447,14 +465,7 @@ class BuildContext {
       await settings.push("action");
       for (var i = 0; i < config.action.length; ++i) {
         await settings.push(i.toString());
-        const newConfig: any = {};
-        assignObject(newConfig, config);
-        delete newConfig.action;
-        delete newConfig.preAction;
-        delete newConfig.postAction;
-        assignObject(newConfig, config.action[i]);
-        const newEnvironment = mergeEnvironment(await resolveEnvironment(config.action[i].environment), environment);
-        await this.doTargetBuild(gconfig, newEnvironment, newConfig, settings);
+        await this.doTargetStep(gconfig, environment, config, config.action[i], settings);
         await settings.pop();
       }
       await settings.pop();
@@ -463,22 +474,20 @@ class BuildContext {
       if (!await directoryExists(config.binaryDir)) {
         await FileSystem.mkdir(config.binaryDir, { recursive: true });
       }
-      if (actions[config.action]) {
-        config.description && logger.notice(config.description);
-        await actions[config.action](config, environment, settings);
+      config.description && logger.notice(config.description);
+      let { action } = config;
+      if (typeof action === "string")
+        action = actions[action];
+      if (typeof action === "function") {
+        const res = action(config, environment, settings);
+        if (res instanceof Promise)
+          await res;
       }
     }
 
     if (config.postAction) {
       await settings.push("postAction");
-      const newConfig: any = {};
-      assignObject(newConfig, config);
-      delete newConfig.action;
-      delete newConfig.preAction;
-      delete newConfig.postAction;
-      assignObject(newConfig, config.postAction);
-      const newEnvironment = mergeEnvironment(await resolveEnvironment(config.postAction.environment), environment);
-      await this.doTargetBuild(gconfig, newEnvironment, newConfig, settings);
+      await this.doTargetStep(gconfig, environment, config, config.postAction, settings);
       await settings.pop();
     }
   }
@@ -537,7 +546,7 @@ class BuildContext {
     this._buildTreeConfig = makeBuildConfig(bmkRoot);
 
     if (this._buildTreeConfig.RECIPE_CONTENT_FILE) {
-      const recipeJson = JSON.stringify(this._buildTreeConfig, null, 2);
+      const recipeJson = JSON.stringify(this._buildTreeConfig, (_key, value) => typeof value === "function" ? value.toString() : value, 2);
       await saveIfDifferent(this._buildTreeConfig.RECIPE_CONTENT_FILE, recipeJson);
     }
 

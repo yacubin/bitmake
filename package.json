@@ -1,6 +1,6 @@
 {
   "name": "bitmake",
-  "version": "1.0.1-develop.1",
+  "version": "1.0.0-develop.18",
   "description": "BitMake builds your code with the flexibility of JS-defined rules",
   "author": "Yurii Yakubin",
   "homepage": "https://github.com/yacubin/bitmake#readme",

@@ -10,7 +10,7 @@
 import path from "node:path";
 
 import { ensureBoolean } from "@/utils/StrictType";
-import { getPathString, fileExists } from "@/utils/FileSystem";
+import { getPathString, fileExists, saveIfDifferent } from "@/utils/FileSystem";
 import { SettingsStorage } from "@/utils/SettingsStorage";
 import { Environment } from "@/utils/Environment";
 import { spawnAsync } from "@/utils/ChildProcess";
@@ -19,6 +19,43 @@ function formatValue(val: any): string {
   if (Array.isArray(val))
     return val.map(formatValue).join(",");
   return String(val);
+}
+
+function formatIniValue(val: any, key: string): string {
+  if (Array.isArray(val))
+    return `[${val.map((v) => formatIniValue(v, key)).join(", ")}]`;
+  if (typeof val === "boolean" || typeof val === "number")
+    return String(val);
+  if (typeof val === "string")
+    return `'${val.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+  throw new Error(`Unsupported value for meson machine file key "${key}": ${JSON.stringify(val)}`);
+}
+
+function formatMachineFile(sections: Record<string, any>): string {
+  const lines: string[] = [];
+  for (const [section, entries] of Object.entries(sections)) {
+    if (!entries || typeof entries !== "object" || Array.isArray(entries))
+      throw new Error(`Meson machine file section "${section}" must be an object`);
+    if (lines.length)
+      lines.push("");
+    lines.push(`[${section}]`);
+    for (const [key, val] of Object.entries(entries)) {
+      if (val === undefined || val === null)
+        continue;
+      lines.push(`${key} = ${formatIniValue(val, `${section}.${key}`)}`);
+    }
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
+// Objects are serialized into ${binaryDir}/.bitmake/<name>.ini and replaced by the file path.
+async function resolveMachineFile(val: any, name: string, binaryDir: string): Promise<any> {
+  if (!val || typeof val !== "object" || Array.isArray(val))
+    return val;
+  const filename = path.join(binaryDir, ".bitmake", `${name}.ini`);
+  await saveIfDifferent(filename, formatMachineFile(val));
+  return filename;
 }
 
 async function runMeson(args: string[], cwd: string, environment: Environment, step: string) {
@@ -44,7 +81,9 @@ export default async function(config: any, environment: Environment, settings: S
     if (!Object.hasOwn(variables, "buildtype") && config.buildType) {
       params.push(`--buildtype=${String(config.buildType).toLowerCase()}`);
     }
-    for (const [key,val] of Object.entries(variables)) {
+    for (let [key,val] of Object.entries(variables)) {
+      if (key === "cross-file")
+        val = await resolveMachineFile(val, key, binaryDir);
       if (val === null)
         params.push(`--${key}`);
       else

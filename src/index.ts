@@ -62,6 +62,7 @@ export default {
   utils,
   Locator,
   run,
+  fs,
 
   path: Path, // Remove me
 };
@@ -71,5 +72,6 @@ exports.cmake = cmake;
 exports.process = process;
 exports.utils = utils;
 exports.Locator = Locator;
+exports.fs = fs;
 
 runScript();

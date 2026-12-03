@@ -1,6 +1,6 @@
 {
   "name": "bitmake",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "BitMake builds your code with the flexibility of JS-defined rules",
   "author": "Yurii Yakubin",
   "homepage": "https://github.com/yacubin/bitmake#readme",
@@ -9,7 +9,7 @@
   "types": "./dist/bitmake.d.ts",
   "exports": "./dist/bitmake.js",
   "bin": {
-    "bitmake": "./dist/bitmake.js"
+    "bitmake": "dist/bitmake.js"
   },
   "files": [
     "dist"

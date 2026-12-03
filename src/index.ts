@@ -16,6 +16,7 @@ import { spawnAsync } from "@/utils/ChildProcess";
 import { Locator } from "@/utils/Locator";
 import { requestGet, downloadFile } from "@/utils/HttpRequest";
 import { Path } from "@/utils/Path";
+import { FileSystem } from "@/utils/FileSystem";
 import { runScript, runCommand } from "@/app/RunScript";
 
 const cmake = {
@@ -38,6 +39,10 @@ const utils = {
   downloadFile,
 };
 
+const fs = {
+  glob: FileSystem.glob,
+};
+
 const run = runCommand;
 
 export {
@@ -47,6 +52,7 @@ export {
   utils,
   Locator,
   run,
+  fs,
 };
 
 export default {
@@ -56,6 +62,7 @@ export default {
   utils,
   Locator,
   run,
+  fs,
 
   path: Path, // Remove me
 };
@@ -65,5 +72,6 @@ exports.cmake = cmake;
 exports.process = process;
 exports.utils = utils;
 exports.Locator = Locator;
+exports.fs = fs;
 
 runScript();

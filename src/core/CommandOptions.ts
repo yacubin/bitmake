@@ -18,5 +18,7 @@ export interface CommandOptions {
     webui?: boolean;
   };
   handler: string;
+  /* Set when the command line names a recipe target instead of a command. */
+  target?: string;
   workDir: Locator;
 };

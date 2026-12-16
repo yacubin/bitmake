@@ -48,7 +48,13 @@ npx bitmake build
 
 ```sh
 npx bitmake [command] [--option value ...]
+npx bitmake <target> [--option value ...]
 ```
+
+Running `npx bitmake <target>` builds one recipe target: first the targets it
+`depends` on (recursively, each once, skipped if already built), then the target
+itself, which is always rebuilt. `npx bitmake build` ignores `depends` and runs every
+target in recipe order.
 
 | Command | Description |
 | ------- | ----------- |
@@ -104,6 +110,11 @@ export default {
 | `process` | Any program | `command`, `args` |
 | `bitmake` | A BitMake make script (`MakeScript.mjs`) | `variables` |
 | `none` | Nothing; useful with `preAction` / `postAction` only | |
+| `cp` | `fs.promises.cp`: copies a file or a directory | `src`, `dest`, `options` |
+| `copyFile` | `fs.promises.copyFile`: copies one file, creating the parent directory of `dest` | `src`, `dest`, `mode` |
+
+Relative `src` and `dest` paths are resolved against `binaryDir`. `options` and `mode` are passed
+to Node.js unchanged (e.g. `{ recursive: true }` to copy a directory with `cp`).
 
 `action` can also be a function `(config, environment, settings) => void | Promise<void>`,
 or an array of steps that run one after another.
@@ -112,12 +123,13 @@ or an array of steps that run one after another.
 
 | Field | Description |
 | ----- | ----------- |
-| `sourceUrl` | Archive to download and extract. A string, or an object mapping subdirectories to URLs to unpack several archives. `import://<package>/<file>` uses the directory of a file in an installed package instead. |
+| `sourceUrl` | Archive to download and extract. A string; an array of alternative URLs (mirrors), tried in order until one downloads; or an object mapping subdirectories to either of those to unpack several archives. An archive already downloaded from any of the URLs is reused. `import://<package>/<file>` uses the directory of a file in an installed package instead. |
 | `sourceDir` | Source directory. Relative paths are resolved against the extracted archive. Required when there is no `sourceUrl`. |
 | `binaryDir` | Build directory. Defaults to `build/<step>/bin`; `null` builds in the source directory. |
 | `destDir` | Install destination. |
 | `patchDir` | Directory of patches applied after extraction. |
 | `buildType` | Overrides the build type for this step. |
+| `depends` | A target name or a list of them, built first when this target is named on the command line (`npx bitmake <target>`). Ignored by `npx bitmake build`. |
 | `environment` | Extra environment variables: an object, or a path to a file that exports one. |
 | `preAction`, `postAction` | Steps run before and after `action`. Each is a step object or a function, and inherits the parent step's fields. |
 | `description` | Message printed when the step starts. |

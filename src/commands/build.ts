@@ -37,6 +37,7 @@ interface IGeneralConfig {
   buildType: string;
   config?: string | Record<string, unknown>;
   argv?: string[];
+  target?: string;
 };
 
 interface BmkNode {
@@ -305,12 +306,14 @@ class BuildContext {
   private _workDir: Locator;
   private _config?: string | Record<string, unknown>;
   private _argv?: string[];
+  private _target?: string;
 
   constructor(gconfig: IGeneralConfig) {
     this._gconfig = gconfig;
     this._workDir = gconfig.workDir;
     this._config = gconfig.config;
     this._argv = gconfig.argv;
+    this._target = gconfig.target;
   }
 
   public get gconfig() {
@@ -329,33 +332,70 @@ class BuildContext {
       await FileSystem.mkdir(config.bitmakeDir, { recursive: true });
     }
 
-    const items = [];
-    if (typeof config.sourceUrl === "string")
-      items.push({ extractDir: config.extractDir, sourceUrl: config.sourceUrl, extractMtime: 0});
+    /*
+     * sourceUrl is a URL, an array of alternative URLs (mirrors), or an object
+     * mapping subdirectories to either of those.
+     */
+    const toUrlList = (value: any): string[] => {
+      const urls = Array.isArray(value) ? value : [value];
+      if (urls.length === 0 || !urls.every((url) => typeof url === "string"))
+        throw new Error(`Invalid sourceUrl ${JSON.stringify(value)}`);
+      return urls;
+    };
+    const items: any[] = [];
+    if (typeof config.sourceUrl === "string" || Array.isArray(config.sourceUrl))
+      items.push({ extractDir: config.extractDir, sourceUrls: toUrlList(config.sourceUrl), extractMtime: 0});
     else {
       for (const [pathName, sourceUrl] of Object.entries(config.sourceUrl))
-        items.push({ extractDir: Path.join(config.extractDir, pathName), sourceUrl, extractMtime: 0});
+        items.push({ extractDir: Path.join(config.extractDir, pathName), sourceUrls: toUrlList(sourceUrl), extractMtime: 0});
     }
 
-    for (const iter of items) {
-      const arcName = Path.basename((new URL(iter.sourceUrl)).pathname);
-      const arcHash = crypto.createHash("md5").update(iter.sourceUrl).digest("hex");
+    const archiveOf = (sourceUrl: string) => {
+      const arcName = Path.basename((new URL(sourceUrl)).pathname);
+      const arcHash = crypto.createHash("md5").update(sourceUrl).digest("hex");
       const arcDir = Path.join(config.bitmakeDir, arcHash);
-      const arcFile = Path.join(arcDir, arcName);
+      return { sourceUrl, arcName, arcHash, arcDir, arcFile: Path.join(arcDir, arcName) };
+    };
 
-      if (!await directoryExists(arcDir))
-        await FileSystem.mkdir(arcDir, { recursive: true });
-
+    for (const iter of items) {
+      // An archive downloaded earlier from any of the mirrors is used first.
+      let archive: any;
       let arcMtime = 0;
-      try { arcMtime = (await FileSystem.stat(arcFile)).mtimeMs; } catch (_e) {}
-
-      if (!arcMtime) {
-        logger.notice("Downloading:", iter.sourceUrl); // ? wget url
-        const tmpFile = arcFile + ".tmp";
-        await downloadFile(iter.sourceUrl, tmpFile, { attempts: REQUEST_ATTEMPTS });
-        await FileSystem.rename(tmpFile, arcFile);
-        arcMtime = (await FileSystem.stat(arcFile)).mtimeMs;
+      for (const sourceUrl of iter.sourceUrls) {
+        const candidate = archiveOf(sourceUrl);
+        try { arcMtime = (await FileSystem.stat(candidate.arcFile)).mtimeMs; } catch (_e) {}
+        if (arcMtime) {
+          archive = candidate;
+          break;
+        }
       }
+
+      // Otherwise the mirrors are tried in order until one download succeeds.
+      const errors: string[] = [];
+      for (let i = 0; !archive && i < iter.sourceUrls.length; ++i) {
+        const candidate = archiveOf(iter.sourceUrls[i]);
+        if (!await directoryExists(candidate.arcDir))
+          await FileSystem.mkdir(candidate.arcDir, { recursive: true });
+        logger.notice("Downloading:", candidate.sourceUrl); // ? wget url
+        const tmpFile = candidate.arcFile + ".tmp";
+        try {
+          await downloadFile(candidate.sourceUrl, tmpFile, { attempts: REQUEST_ATTEMPTS });
+        } catch (e) {
+          await FileSystem.rm(tmpFile, { force: true });
+          errors.push(`${candidate.sourceUrl}: ${e}`);
+          if (i + 1 < iter.sourceUrls.length)
+            logger.notice(`Download failed, trying next URL: ${candidate.sourceUrl}: ${e}`);
+          continue;
+        }
+        await FileSystem.rename(tmpFile, candidate.arcFile);
+        arcMtime = (await FileSystem.stat(candidate.arcFile)).mtimeMs;
+        archive = candidate;
+      }
+      if (!archive)
+        throw new Error(`Failed to download ${iter.extractDir} from any URL:\n  ${errors.join("\n  ")}`);
+
+      const { arcName, arcHash, arcFile } = archive;
+      iter.sourceUrl = archive.sourceUrl;
 
       const extractHash = crypto.createHash("md5").update(iter.extractDir).digest("hex");
       const extractHashDir = Path.join(config.bitmakeDir, extractHash);
@@ -526,6 +566,57 @@ class BuildContext {
     return configModule;
   }
 
+  /*
+   * The targets to build, in order. With no target named, every enabled
+   * target runs in recipe order and `depends` is ignored. With a target
+   * named, its dependencies run first (depth-first, each once), then the
+   * target itself, which is always rebuilt.
+   */
+  selectTargets(): { key: string, entry: any, forceRebuild: boolean }[] {
+    const config = this._buildTreeConfig;
+    const isTarget = (entry: any) => entry && typeof entry === "object" && entry.action;
+
+    if (!this._target) {
+      return Object.entries(config)
+        .filter(([_key, entry]: any) => isTarget(entry) && !entry.disabled)
+        .map(([key, entry]) => ({ key, entry, forceRebuild: false }));
+    }
+
+    if (!isTarget(config[this._target])) {
+      const known = Object.keys(config).filter((key) => isTarget(config[key]));
+      const source = this._config ? `"${this._config}"` : `"${USER_CONFIG}" (use --config to choose another file)`;
+      throw new Error(`Unknown target "${this._target}" in ${source}. Available targets: ${known.join(", ") || "none"}`);
+    }
+
+    const result: { key: string, entry: any, forceRebuild: boolean }[] = [];
+    const done = new Set<string>();
+    const visiting: string[] = [];
+
+    const visit = (key: string) => {
+      if (done.has(key))
+        return;
+      if (visiting.includes(key))
+        throw new Error(`Circular dependency: ${[...visiting.slice(visiting.indexOf(key)), key].join(" -> ")}`);
+      const entry = config[key];
+      if (!isTarget(entry))
+        throw new Error(`Target "${visiting[visiting.length - 1]}" depends on unknown target "${key}"`);
+      visiting.push(key);
+      for (const dep of arrayWrapper(entry.depends) || [])
+        visit(dep);
+      visiting.pop();
+      done.add(key);
+      if (key === this._target)
+        result.push({ key, entry, forceRebuild: true });
+      else if (entry.disabled)
+        logger.warn(`Skipped disabled dependency: ${key}`);
+      else
+        result.push({ key, entry, forceRebuild: false });
+    };
+
+    visit(this._target);
+    return result;
+  }
+
   public async run(): Promise<void> {
     let originConfig = await this.loadTreeConfig();
     switch (typeof originConfig) {
@@ -553,21 +644,24 @@ class BuildContext {
     const settingsFilename = Path.resolve(this._buildTreeConfig.binaryRoot, BUILD_SETTINGS_FILE);
     const settings = new SettingsStorage(settingsFilename);
 
-    for (const [key, entry] of Object.entries(this._buildTreeConfig) as any) {
-      if (entry && typeof entry === "object" && entry.action && !entry.disabled) {
-        await settings.push(key);
-        if (entry.rebuild || !(await directoryExists(entry.binaryDir)) || !(await settings.get("completed"))) {
-          logger.info(`Started action: ${key}`);
-          const environment = mergeEnvironment(await resolveEnvironment(entry.environment), process.env);
-          if (entry.sourceUrl && !(typeof entry.sourceUrl === "string" && entry.sourceUrl.startsWith(IMPORT_SCHEME))) {
-            await this.doExtractArchive(environment, entry);
-          }
-          await this.doTargetBuild(this._gconfig, environment, entry, settings);
-          await settings.set("completed", true);
-          logger.info(`Completed action: ${key}`);
+    for (const { key, entry, forceRebuild } of this.selectTargets()) {
+      await settings.push(key);
+      const startOver = forceRebuild || entry.rebuild || !(await directoryExists(entry.binaryDir));
+      if (startOver || !(await settings.get("completed"))) {
+        // Actions such as configure and meson save their progress so that an
+        // interrupted build resumes; a rebuild must start from the beginning.
+        if (startOver)
+          await settings.clear();
+        logger.info(`Started action: ${key}`);
+        const environment = mergeEnvironment(await resolveEnvironment(entry.environment), process.env);
+        if (entry.sourceUrl && !(typeof entry.sourceUrl === "string" && entry.sourceUrl.startsWith(IMPORT_SCHEME))) {
+          await this.doExtractArchive(environment, entry);
         }
-        await settings.pop();
+        await this.doTargetBuild(this._gconfig, environment, entry, settings);
+        await settings.set("completed", true);
+        logger.info(`Completed action: ${key}`);
       }
+      await settings.pop();
     }
   }
 };
@@ -578,6 +672,7 @@ export default async (options: CommandOptions) => {
     workDir: options.workDir,
     argv: options.argv,
     config: options.env.config,
+    target: options.target,
   });
   await buildContext.run();
 }

@@ -21,9 +21,12 @@ import { Locator } from "@/utils/Locator";
 const logger = Logger.create(import.meta.url);
 
 async function runHandler(options: CommandOptions) {
-  const handler = commands[options.handler];
-  if (!handler)
-    throw Error(`The ${PROJECT_NAME} does not support the ${options.handler} command`);
+  let handler = commands[options.handler];
+  if (!handler) {
+    // Not a command: "bitmake <target>" builds that recipe target and its dependencies.
+    handler = commands.build;
+    options = { ...options, target: options.handler, handler: "build" };
+  }
 
   const res = handler(options);
   if (res instanceof Promise) {

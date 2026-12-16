@@ -47,6 +47,18 @@ export class SettingsStorage {
     await this.save();
   }
 
+  /* Forgets every value stored under the current node. */
+  public async clear() {
+    if (!this._settings)
+      await this.load();
+    const keys = Object.keys(this._current.object);
+    if (!keys.length)
+      return;
+    for (const key of keys)
+      delete this._current.object[key];
+    await this.save();
+  }
+
   public async load() {
     try {
       const content = await fs.promises.readFile(this._filename, "utf-8");

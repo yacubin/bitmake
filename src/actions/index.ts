@@ -17,6 +17,8 @@ import make from "@/actions/make";
 import cmake from "@/actions/cmake";
 import meson from "@/actions/meson";
 import bitmake from "@/actions/bitmake";
+import cp from "@/actions/cp";
+import copyFile from "@/actions/copyFile";
 
 interface ActionHandlers {
   [name: string]: (config: any, environment: Environment, settings: SettingsStorage) => Promise<void>;
@@ -30,4 +32,6 @@ export default <ActionHandlers> {
   cmake,
   meson,
   bitmake,
+  cp,
+  copyFile,
 };
